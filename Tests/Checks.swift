@@ -142,6 +142,23 @@ struct Checks {
     assert(after.first?.current == "Demo")
     let ms = try Measurement.parse(await server.execute(.latency(["Demo"])), requested: ["Demo"])
     assert(ms.first?.total == "52 ms" && ms.first?.handshake == "14 ms")
+    let tags = ["failed", "Tokyo 02", "missing", "Osaka 01", "tie"]
+    let measurements = try Measurement.parse(
+      """
+      {"results":[{"server":"failed","failed":true,"total_milliseconds":0},
+                  {"server":"Tokyo 02","total_milliseconds":82},
+                  {"server":"Osaka 01","total_milliseconds":46.5},
+                  {"server":"tie","total_milliseconds":82}]}
+      """, requested: tags)
+    let timings = Dictionary(uniqueKeysWithValues: measurements.map { ($0.tag, $0) })
+    assert(timings["failed"]?.milliseconds == nil && timings["missing"]?.milliseconds == nil)
+    assert(timings["Osaka 01"]?.milliseconds == 46.5)
+    assert(NodeOrder.original.sorted(tags, using: timings) == tags)
+    assert(
+      NodeOrder.latency.sorted(tags, using: timings) == [
+        "Osaka 01", "Tokyo 02", "tie", "failed", "missing",
+      ])
+    assert(NodeOrder.name.sorted(["JP 10", "JP 2"], using: timings) == ["JP 2", "JP 10"])
     let cache = try await server.records("get_dns_cache")
     assert((cache["records"] as? [Object])?.count == 2)
     let dns = try await server.execute(.dns("example.test", "A"))

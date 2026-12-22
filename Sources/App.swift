@@ -15,21 +15,27 @@ enum Page: String, Hashable {
   case state = "VPN 状态"
   case rules = "分流规则"
   case settings = "连接设置"
+  static let sections: [(title: String, pages: [Page])] = [
+    ("监控", [.overview, .activity, .connections, .capture]),
+    ("管理", [.policies, .rules, .resources, .scripts]),
+    ("工具", [.dns, .tests, .logs, .tail]),
+    ("系统", [.state, .settings]),
+  ]
   var symbol: String {
     switch self {
     case .overview: "chart.xyaxis.line"
     case .connections: "arrow.left.arrow.right"
-    case .activity: "list.bullet.rectangle"
+    case .activity: "waveform.path.ecg"
     case .capture: "doc.text.magnifyingglass"
-    case .policies: "slider.horizontal.3"
+    case .policies: "arrow.triangle.branch"
     case .scripts: "chevron.left.forwardslash.chevron.right"
     case .resources: "square.stack.3d.up"
     case .dns: "globe"
     case .tests: "speedometer"
     case .logs: "terminal"
     case .tail: "circle.grid.3x3.fill"
-    case .state: "waveform.path.ecg"
-    case .rules: "arrow.triangle.branch"
+    case .state: "checkmark.shield"
+    case .rules: "slider.horizontal.3"
     case .settings: "gearshape"
     }
   }
@@ -118,40 +124,24 @@ enum Page: String, Hashable {
 }
 struct Dashboard: View {
   @State private var page: Page? = .overview
+  @State private var columns: NavigationSplitViewVisibility = .detailOnly
   let monitor: Monitor
   @Bindable var link: LinkState
   @State private var store = RuleStore()
   @State private var loading = false
   var body: some View {
     @Bindable var store = store
-    NavigationSplitView {
+    NavigationSplitView(columnVisibility: $columns) {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
           Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
           Text("VQ Deck").font(.system(size: 18, weight: .bold, design: .rounded))
         }.padding(.leading, 14).padding(.vertical, 8)
         List(selection: $page) {
-          Section("监控") {
-            row(.overview)
-            row(.activity)
-            row(.connections)
-            row(.capture)
-          }
-          Section("管理") {
-            row(.policies)
-            row(.rules)
-            row(.resources)
-            row(.scripts)
-          }
-          Section("工具") {
-            row(.dns)
-            row(.tests)
-            row(.logs)
-            row(.tail)
-          }
-          Section("系统") {
-            row(.state)
-            row(.settings)
+          ForEach(Page.sections, id: \.title) { section in
+            Section(section.title) {
+              ForEach(section.pages, id: \.self) { row($0) }
+            }
           }
         }.listStyle(.sidebar).environment(\.defaultMinListRowHeight, 26)
         Button {
@@ -170,37 +160,13 @@ struct Dashboard: View {
         }.buttonStyle(.plain).padding(.horizontal, 10).padding(.bottom, 8)
       }.navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 280)
     } detail: {
-      Group {
-        switch page ?? .overview {
-        case .overview: Overview(net: monitor, navigate: { page = $0 })
-        case .rules:
-          RuleList(store: store, connected: link.tools.contains("get_configuration")) {
-            Task { await readRules() }
-          }.task(id: link.endpoint) {
-            guard store.editing == nil else { return }
-            if link.tools.contains("get_configuration") {
-              await readRules()
-            } else {
-              store.loadFile()
-            }
-          }
-        case .settings: Setup(link: link)
-        default:
-          if let client = link.client {
-            connected(client).id(ObjectIdentifier(client))
-          } else {
-            ContentUnavailableView {
-              Label("连接 Quantumult X", systemImage: "cable.connector")
-            } description: {
-              Text("在连接设置中连接本机 MCP 服务器。")
-            } actions: {
-              Button("前往连接设置") { page = .settings }.buttonStyle(.borderedProminent)
-            }
-          }
+      HStack(spacing: 0) {
+        if columns == .detailOnly {
+          DeckRail(page: $page, link: link)
+          Divider()
         }
+        pageContent
       }.navigationTitle((page ?? .overview).rawValue)
-        .frame(minWidth: 610, maxWidth: .infinity, minHeight: 510, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
     }.frame(minWidth: 900, minHeight: 600)
       .environment(link)
       .onAppear { monitor.windowOpen = true }
@@ -260,6 +226,39 @@ struct Dashboard: View {
         }
       }
   }
+  private var pageContent: some View {
+    Group {
+      switch page ?? .overview {
+      case .overview: Overview(net: monitor, navigate: { page = $0 })
+      case .rules:
+        RuleList(store: store, connected: link.tools.contains("get_configuration")) {
+          Task { await readRules() }
+        }.task(id: link.endpoint) {
+          guard store.editing == nil else { return }
+          if link.tools.contains("get_configuration") {
+            await readRules()
+          } else {
+            store.loadFile()
+          }
+        }
+      case .settings: Setup(link: link)
+      default:
+        if let client = link.client {
+          connected(client).id(ObjectIdentifier(client))
+        } else {
+          ContentUnavailableView {
+            Label("连接 Quantumult X", systemImage: "cable.connector")
+          } description: {
+            Text("在连接设置中连接本机 MCP 服务器。")
+          } actions: {
+            Button("前往连接设置") { page = .settings }.buttonStyle(.borderedProminent)
+          }
+        }
+      }
+    }
+    .frame(minWidth: 610, maxWidth: .infinity, minHeight: 510, maxHeight: .infinity)
+    .background(Color(nsColor: .windowBackgroundColor))
+  }
   @ViewBuilder func connected(_ client: MCP) -> some View {
     let active = page ?? .overview
     switch active {
@@ -309,6 +308,60 @@ struct Dashboard: View {
     Label(p.rawValue, systemImage: p.symbol).padding(.vertical, 1).tag(p)
   }
 }
+private struct DeckRail: View {
+  @Binding var page: Page?
+  let link: LinkState
+  @State private var hovered: Page?
+  var body: some View {
+    VStack(spacing: 8) {
+      Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
+        .accessibilityHidden(true)
+      ScrollViewReader { scroll in
+        ScrollView {
+          VStack(spacing: 2) {
+            ForEach(Page.sections, id: \.title) { section in
+              if section.title != Page.sections.first?.title {
+                Divider().frame(width: 36).padding(.vertical, 6)
+              }
+              ForEach(section.pages, id: \.self) { item in
+                let current = item == page
+                Button {
+                  page = item
+                } label: {
+                  Image(systemName: item.symbol).font(
+                    .system(size: 16, weight: current ? .semibold : .regular)
+                  )
+                  .foregroundStyle(current ? Color.accentColor : .secondary)
+                  .frame(width: 42, height: 35)
+                  .background(
+                    current
+                      ? Color.accentColor.opacity(0.15)
+                      : Color.primary.opacity(hovered == item ? 0.06 : 0),
+                    in: RoundedRectangle(cornerRadius: 9)
+                  )
+                  .contentShape(Rectangle())
+                }.buttonStyle(.plain).id(item)
+                  .onHover { hovered = $0 ? item : nil }
+                  .help(item.rawValue).accessibilityLabel(item.rawValue)
+                  .accessibilityAddTraits(current ? .isSelected : [])
+              }
+            }
+          }.frame(maxWidth: .infinity)
+        }.onChange(of: page, initial: true) { if let page { scroll.scrollTo(page) } }
+      }
+      Divider().frame(width: 42)
+      Button {
+        page = .settings
+      } label: {
+        Circle().fill(link.client == nil ? Color.secondary : .green)
+          .frame(width: 9, height: 9).frame(width: 40, height: 28).contentShape(Rectangle())
+      }.buttonStyle(.plain).help("Quantumult X · " + link.caption)
+        .accessibilityLabel(link.caption + "，打开连接设置")
+    }.padding(.vertical, 10).frame(width: 76)
+      .background(Color(nsColor: .windowBackgroundColor).overlay(Color.blue.opacity(0.035)))
+  }
+}
+
 struct Setup: View {
   let link: LinkState
   @State private var address = ""

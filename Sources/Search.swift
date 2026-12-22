@@ -23,9 +23,15 @@ struct PageSearch: View {
   @Binding var query: String
   var onFocus: () -> Void = {}
   @FocusState private var active: Bool
+  private func focusField() {
+    onFocus()
+    active = true
+  }
   var body: some View {
     HStack {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      Button("在当前页面查找", systemImage: "magnifyingglass", action: focusField)
+        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+        .keyboardShortcut("f", modifiers: .command)
       TextField(prompt, text: $query).textFieldStyle(.plain).focused($active).accessibilityLabel(
         prompt)
       if !query.isEmpty {
@@ -38,13 +44,7 @@ struct PageSearch: View {
       .overlay(
         RoundedRectangle(cornerRadius: 10).stroke(active ? Color.accentColor : .clear, lineWidth: 2)
       )
-      .focusedSceneValue(
-        \.focusSearch,
-        {
-          onFocus()
-          active = true
-        }
-      )
+      .focusedSceneValue(\.focusSearch, focusField)
       .help("在当前页面查找 ⌘F")
   }
 }

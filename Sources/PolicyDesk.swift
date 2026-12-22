@@ -48,6 +48,7 @@ struct PolicyDesk: View {
   @State private var selection: String?
   @State private var query = ""
   @State private var manual = ""
+  @State private var order = NodeOrder.original
   @State private var measured = [String: Measurement]()
   @State private var pending: String?
   @State private var quick = ""
@@ -59,12 +60,26 @@ struct PolicyDesk: View {
     }
   }
   var chosen: Policy? { visible.first { $0.name == selection } }
+  private var search: some View {
+    HStack(spacing: 12) {
+      PageSearch(prompt: "搜索策略组或节点", query: $query)
+      Refresh { Task { await reload() } }.labelStyle(.iconOnly)
+    }.disabled(work.busy)
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        PageSearch(prompt: "搜索策略组或节点", query: $query)
-        Refresh { Task { await reload() } }
-      }.disabled(work.busy)
+      if compact {
+        search
+      } else {
+        HStack(spacing: 16) {
+          if visible.isEmpty {
+            Spacer()
+          } else {
+            PolicyTabs(groups: visible, selection: $selection)
+          }
+          search.frame(width: route.isEmpty ? 252 : 214)
+        }.frame(height: 42)
+      }
       if !route.isEmpty {
         Label(route.joined(separator: " → "), systemImage: "arrow.triangle.branch").lineLimit(2)
           .foregroundStyle(.secondary)
@@ -73,7 +88,9 @@ struct PolicyDesk: View {
         ContentUnavailableView(
           query.isEmpty ? "没有匹配的策略组" : "未找到策略",
           systemImage: "point.3.connected.trianglepath.dotted",
-          description: Text(route.isEmpty ? "检查读取权限或调整搜索条件。" : "这条路径中没有可用的策略组。"))
+          description: Text(route.isEmpty ? "检查读取权限或调整搜索条件。" : "这条路径中没有可用的策略组。")
+        )
+        .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
       } else if compact {
         Picker("策略组", selection: $selection) {
           if selection == nil { Text("请选择").tag(nil as String?) }
@@ -109,25 +126,11 @@ struct PolicyDesk: View {
           }
         }
       } else {
-        HSplitView {
-          List(visible, selection: $selection) { group in
-            VStack(alignment: .leading, spacing: 4) {
-              Text(group.name).fontWeight(.medium).lineLimit(1)
-              Label(
-                group.current ?? group.kind,
-                systemImage: group.editable ? "arrow.turn.down.right" : "wand.and.stars"
-              ).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            }.help(group.name + "\n" + group.path).padding(.vertical, 5).tag(group.id)
-          }.listStyle(.inset).frame(minWidth: 155, idealWidth: 216, maxWidth: 248)
-          if let g = chosen {
-            detail(g).frame(
-              minWidth: 330, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          } else {
-            Text("请选择策略组").frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
-        }.background(Color(nsColor: .controlBackgroundColor)).clipShape(
-          RoundedRectangle(cornerRadius: 12)
-        ).overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator))
+        if let g = chosen {
+          detail(g)
+        } else {
+          Spacer()
+        }
       }
       Feedback(work: work)
     }.disabled(work.busy)
@@ -152,7 +155,9 @@ struct PolicyDesk: View {
         Button("取消", role: .cancel) {}
         Button("切换") { if let g = chosen { submit(g, target) } }
       } message: { target in
-        Text((chosen?.name ?? "") + " → " + target + "\n选择会保存在 QX，可能影响该策略组的所有连接。")
+        Text(
+          (chosen?.name ?? "") + "：" + (chosen?.current ?? "未指定") + " → " + target
+            + "\n选择会保存在 QX，可能影响该策略组的所有连接。")
       }
   }
   @ViewBuilder func detail(_ g: Policy) -> some View {
@@ -162,77 +167,65 @@ struct PolicyDesk: View {
         || $0.localizedCaseInsensitiveContains(query)
     }
     let servers = Policy.servers(candidates, groups: groups)
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Text(g.name).font(.title2.bold()).lineLimit(2).help(g.name)
-        Spacer()
-        Text(g.editable ? "手动选择" : g.kind).font(.callout).foregroundStyle(.secondary)
-      }
-      Label(g.path, systemImage: "arrow.triangle.branch").foregroundStyle(.tint).textSelection(
-        .enabled
-      ).lineLimit(3).help(g.path)
-      Divider()
-      if candidates.isEmpty {
-        if g.editable && tools.contains("select_policy") {
-          HStack {
-            TextField("输入完整节点标签", text: $manual).textFieldStyle(.roundedBorder)
-            Button("切换…") { pending = manual.trimmed }.disabled(manual.trimmed.isEmpty)
+    let canSwitch = g.editable && tools.contains("select_policy")
+    let canTest = tools.contains("test_latency")
+    let timings = g.choices.compactMap { measured[$0]?.milliseconds }
+    let fastest = timings.count > 1 ? timings.min() : nil
+    let current = g.current.flatMap { measured[$0] }
+    GeometryReader { bounds in
+      let short = bounds.size.height < 510
+      let columns = min(3, max(1, Int((bounds.size.width + 12) / 284)))
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          RouteBanner(group: g, result: current, short: short)
+          if !candidates.isEmpty {
+            HStack(spacing: 12) {
+              Text("候选节点").font(.system(size: 16, weight: .semibold))
+              Text(candidates.count, format: .number).foregroundStyle(.secondary)
+              Spacer()
+              Picker("排序", selection: $order) {
+                ForEach(NodeOrder.allCases, id: \.self) { mode in
+                  Text(mode.rawValue).tag(mode)
+                }
+              }.labelsHidden().fixedSize().help("节点排序")
+              if !servers.isEmpty && canTest {
+                Button("批量测速", systemImage: "speedometer") { test(servers) }
+                  .buttonStyle(.borderedProminent).controlSize(.large)
+              }
+            }
+            LazyVGrid(
+              columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns),
+              spacing: 12
+            ) {
+              ForEach(order.sorted(candidates, using: measured), id: \.self) { tag in
+                NodeTile(
+                  tag: tag, active: tag == g.current,
+                  fastest: fastest != nil && measured[tag]?.milliseconds == fastest,
+                  result: measured[tag], baseline: current?.milliseconds,
+                  canSwitch: canSwitch, canTest: canTest && servers.contains(tag),
+                  pick: { pending = tag }, measure: { test([tag]) })
+              }
+            }
+          } else {
+            Text(g.kind == "proxy" ? "内置 proxy 不返回候选列表，请填写服务器标签。" : "当前组未提供可用的节点列表。")
+              .foregroundStyle(.secondary)
           }
-        }
-        ContentUnavailableView(
-          "没有可列出的候选项", systemImage: "point.3.connected.trianglepath.dotted",
-          description: Text(g.kind == "proxy" ? "内置 proxy 不返回候选列表，请填写服务器标签。" : "当前组未提供可用的节点列表。"))
-      } else {
-        HStack {
-          Text("候选项 · \(candidates.count)").font(.headline)
-          Spacer()
-          if !servers.isEmpty && tools.contains("test_latency") {
-            Button("批量测速", systemImage: "speedometer") { test(servers) }
-          }
-        }
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(candidates, id: \.self) { tag in
-              HStack(spacing: 8) {
-                Image(systemName: g.current == tag ? "checkmark.circle.fill" : "circle")
-                  .foregroundStyle(g.current == tag ? Color.accentColor : Color.secondary)
-                Text(tag).lineLimit(1).truncationMode(.middle).help(tag).textSelection(.enabled)
-                Spacer(minLength: 4)
-                if let m = measured[tag] {
-                  Text(m.total).monospacedDigit().help("握手 " + m.handshake)
-                }
-                if servers.contains(tag) && tools.contains("test_latency") {
-                  Button("测速", systemImage: "speedometer") { test([tag]) }.labelStyle(.iconOnly)
-                    .buttonStyle(.borderless).help("测量 " + tag)
-                }
-                if g.editable && tools.contains("select_policy") {
-                  if g.current == tag {
-                    Text("当前").font(.callout.bold()).foregroundStyle(.tint).frame(width: 48)
-                  } else {
-                    Button("切换") { pending = tag }.controlSize(.small).frame(width: 48)
-                      .accessibilityLabel("切换至 " + tag)
-                  }
-                }
-              }.padding(.horizontal, 8).frame(minHeight: 38).background(
-                g.current == tag ? Color.accentColor.opacity(0.09) : .clear,
-                in: RoundedRectangle(cornerRadius: 7))
+          if !g.editable {
+            Text("此组由 QX 自动调度，不能手动切换。").foregroundStyle(.secondary)
+          } else if !canSwitch {
+            Text("请在 QX 开启「脚本与操作」后重新连接。").foregroundStyle(.secondary)
+          } else if g.choices.isEmpty || g.choices.count >= 100 {
+            HStack {
+              TextField("输入完整节点标签", text: $manual).textFieldStyle(.roundedBorder)
+              Button("切换…") { pending = manual.trimmed }.disabled(manual.trimmed.isEmpty)
+            }
+            if g.choices.count >= 100 {
+              Text("QX 最多列出 100 个候选项。").font(.callout).foregroundStyle(.secondary)
             }
           }
-        }
-      }
-      if !g.editable {
-        Text("此组由 QX 自动调度，不能手动切换。").foregroundStyle(.secondary)
-      } else if !tools.contains("select_policy") {
-        Text("请在 QX 开启「脚本与操作」后重新连接。").foregroundStyle(.secondary)
-      } else if g.choices.count >= 100 {
-        HStack {
-          TextField("输入完整节点标签", text: $manual)
-          Button("切换…") { pending = manual.trimmed }.disabled(manual.trimmed.isEmpty)
-        }
-        Text("QX 最多列出 100 个候选项。").font(.callout)
-          .foregroundStyle(.secondary)
-      }
-    }.padding(16)
+        }.padding(.horizontal, 3).padding(.bottom, 4)
+      }.id(g.id)
+    }
   }
   func reload() async {
     await work.run {
@@ -272,7 +265,8 @@ struct PolicyDesk: View {
             measured[m.tag] = m
           }
         }
-        work.note = "已测 \(names.count) 个节点 · 显示总耗时，悬停查看握手时间"
+        work.note =
+          "已测 \(names.count) 个节点 · 悬停查看握手时间 · " + Date().formatted(date: .omitted, time: .standard)
       }
     }
   }

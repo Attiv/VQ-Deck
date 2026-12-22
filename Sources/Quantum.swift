@@ -37,6 +37,7 @@ struct Policy: Identifiable {
 
 struct Measurement {
   let tag, handshake, total: String
+  private(set) var milliseconds: Double?
   static func parse(_ raw: String, requested: [String]) throws -> [Self] {
     guard let root = raw.json else { throw Problem("无法读取测速结果。") }
     var found = [String: Self]()
@@ -55,9 +56,12 @@ struct Measurement {
           guard let n = o[k] as? NSNumber else { return "—" }
           return n.stringValue + " ms"
         }
+        let failed = o["failed"] as? Bool == true
+        let duration = (o["total_milliseconds"] as? NSNumber)?.doubleValue
         found[name] = Self(
           tag: name, handshake: ms("handshake_milliseconds"),
-          total: o["failed"] as? Bool == true ? "失败" : ms("total_milliseconds"))
+          total: failed ? "失败" : ms("total_milliseconds"),
+          milliseconds: failed ? nil : duration.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil })
       } else {
         for (k, val) in o { visit(val, k) }
       }

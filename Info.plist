@@ -6,7 +6,7 @@
 <key>CFBundleDisplayName</key><string>VQ Deck</string>
 <key>CFBundleIdentifier</key><string>local.vqdeck.dashboard</string>
 <key>CFBundleShortVersionString</key><string>2.0</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>VQDeck.icns</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
