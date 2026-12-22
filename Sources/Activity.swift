@@ -46,7 +46,8 @@ struct ActivityEntry: Identifiable {
     detail = Self.value(
       row,
       [
-        "time", "timestamp", "start_time", "started_at", "created_at", "date", "modified", "start",
+        "started_at", "time", "timestamp", "start_time", "started_at", "created_at", "date",
+        "modified", "start",
         "id", "index",
       ])
   }
@@ -198,7 +199,7 @@ struct ActivityPage: View {
   @State private var kinds: [String] = []
   @State private var kind = ""
   @State private var nextCursor: String?
-  @State private var captures = false
+  @Binding var captures: Bool
   @State private var query = ""
   @State private var session: ActivityEntry?
   @State private var rows: [ActivityEntry] = []
@@ -301,6 +302,7 @@ struct ActivityPage: View {
               }
               if let host = row.host {
                 DestinationActions(
+                  route: row.fields["policy_route"] as? [String] ?? [],
                   host: host,
                   add: {
                     selection = row.id
@@ -353,7 +355,7 @@ struct ActivityPage: View {
             + (captures ? "只显示 QX 已捕获的内容。正文仅在点按后读取，不保存到磁盘。" : "选择记录查看详情。请求和响应正文请切换到 HTTP 抓包。")
         ).font(.callout).foregroundStyle(.secondary)
       }
-    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(24)
+    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(20)
       .onChange(of: captures) {
         session = nil
         reset()

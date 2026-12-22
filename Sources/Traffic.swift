@@ -54,6 +54,7 @@ struct Tick: Identifiable {
   let rates: [String: Bytes]
 }
 @MainActor @Observable final class Monitor {
+  var windowOpen = false
   var history = [Tick]()
   var totals = [String: Bytes]()
   var selected = "Mac"
@@ -91,16 +92,17 @@ struct Tick: Identifiable {
 }
 extension View {
   func panel() -> some View {
-    self.padding(20).background(
-      Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16)
+    self.padding(16).background(
+      Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12)
     )
-    .overlay(RoundedRectangle(cornerRadius: 16).stroke(.secondary.opacity(0.15), lineWidth: 1))
+    .overlay(RoundedRectangle(cornerRadius: 12).stroke(.secondary.opacity(0.15), lineWidth: 1))
   }
 }
 struct Overview: View {
   @Bindable var net: Monitor
+  let navigate: (Page) -> Void
   @State private var query = ""
-  let download = Color(red: 0.14, green: 0.49, blue: 0.98)
+  let download = Color.accentColor
   let upload = Color(red: 0, green: 0.68, blue: 0.57)
   var body: some View {
     let end = net.history.last?.id ?? Date()
@@ -110,24 +112,35 @@ struct Overview: View {
     let sum = net.totals[net.selected] ?? Bytes()
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
-          HStack {
-            Picker("来源", selection: $net.selected) {
-              Text("本机网络 · en*").tag("Mac")
-              Divider()
-              ForEach(net.names, id: \.self) { Text($0).tag($0) }
-              if net.selected != "Mac" && !net.names.contains(net.selected) {
-                Text(net.selected + " · 离线").tag(net.selected)
-              }
-            }.labelsHidden().fixedSize()
+        VStack(alignment: .leading, spacing: 16) {
+          HStack(spacing: 12) {
+            Image(systemName: "waveform.path.ecg").font(.title2).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("实时流量").font(.title2.bold())
+              Text("本机网卡 · 每秒采样").foregroundStyle(.secondary)
+            }
             Spacer()
-            Picker("时间范围", selection: $net.range) {
-              Text("1 分钟").tag(60)
-              Text("5 分钟").tag(300)
-              Text("15 分钟").tag(900)
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 216)
+            Button("策略组", systemImage: "switch.2") { navigate(.policies) }
+            Button("网络活动", systemImage: "list.bullet.rectangle") { navigate(.activity) }
           }
-          VStack(spacing: 20) {
+          VStack(spacing: 16) {
+            HStack {
+              Picker("来源", selection: $net.selected) {
+                Text("本机网络 · en*").tag("Mac")
+                Divider()
+                ForEach(net.names, id: \.self) { Text($0).tag($0) }
+                if net.selected != "Mac" && !net.names.contains(net.selected) {
+                  Text(net.selected + " · 离线").tag(net.selected)
+                }
+              }.labelsHidden().fixedSize()
+              Spacer()
+              Picker("时间范围", selection: $net.range) {
+                Text("1 分钟").tag(60)
+                Text("5 分钟").tag(300)
+                Text("15 分钟").tag(900)
+              }.pickerStyle(.segmented).labelsHidden().frame(width: 216)
+            }
+            Divider()
             HStack {
               metric("下载", "arrow.down", rate.down, sum.down, download)
               Divider().frame(height: 64).padding(.trailing, 20)
@@ -173,7 +186,7 @@ struct Overview: View {
                 AxisValueLabel(format: .dateTime.hour().minute().second())
               }
             }
-            .frame(height: 190)
+            .frame(height: 170)
             .overlay {
               if net.failed {
                 Text("无法读取网卡，正在重试")
@@ -228,7 +241,7 @@ struct Overview: View {
           }.panel()
           Text("本机网络汇总 en 接口，不重复计算隧道。utun 是系统隧道，不一定属于 Quantumult X。").foregroundStyle(.secondary)
             .font(.callout)
-        }.padding(24)
+        }.padding(20)
       }
     }
   }
@@ -244,7 +257,7 @@ struct Overview: View {
         Text(title + "速率").foregroundStyle(.secondary)
       }
       HStack(alignment: .firstTextBaseline, spacing: 4) {
-        Text(unit(value)).font(.system(size: 30, weight: .semibold, design: .rounded))
+        Text(unit(value)).font(.system(size: 27, weight: .semibold, design: .rounded))
           .monospacedDigit()
         Text("/s").font(.headline).foregroundStyle(.secondary)
       }

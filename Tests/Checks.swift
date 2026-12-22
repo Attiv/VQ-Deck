@@ -129,6 +129,47 @@ struct Checks {
     assert(report.running == true && report.traffic.count == 1 && report.metrics.count == 5)
     assert(report.policies.count == 1 && report.policies[0].value == "Proxy → Test")
     assert(VPNReport(#"{"mcp":{"connected":true}}"#).running == nil)
+    let group = try Policy.parse(await server.read("list_policies"))[0]
+    assert(group.current == "Proxy" && group.choices == ["Proxy", "Demo"])
+    let automatic = Policy(name: "Auto", kind: "available", route: [], choices: ["Demo"])
+    assert((try? QXCommand.select(automatic, "Demo").request()) == nil)
+    assert((try? QXCommand.dns("192.0.2.1", "A").request()) == nil)
+    assert((try? QXCommand.latency((0...10).map(String.init)).request()) == nil)
+    assert((try? QXCommand.run(String(repeating: "字", count: 11000)).request()) == nil)
+    assert(!MCP.isReadable("run_script") && !MCP.isReadable("select_policy"))
+    _ = try await server.execute(.select(group, "Demo"))
+    let after = try Policy.parse(await server.read("list_policies"))
+    assert(after.first?.current == "Demo")
+    let ms = try Measurement.parse(await server.execute(.latency(["Demo"])), requested: ["Demo"])
+    assert(ms.first?.total == "52 ms" && ms.first?.handshake == "14 ms")
+    let cache = try await server.records("get_dns_cache")
+    assert((cache["records"] as? [Object])?.count == 2)
+    let dns = try await server.execute(.dns("example.test", "A"))
+    assert(dns.contains("192.0.2.1"))
+    _ = try await server.execute(.clear)
+    let files = Resource.parse(
+      "[task_local]\n0,15 * * * * test.js, tag=Daily\n;event-network ignored.js\n[filter_remote]\nhttps://example.test/filter?token=hidden, tag=Docs\n"
+    )
+    assert(files.count == 2 && files[0].location == "test.js" && files[1].title == "Docs")
+    let rewrite = Resource.parse(
+      "[rewrite_local]\n^https://sample.test url script-response-body helper.js")[0]
+    assert(
+      !rewrite.task && rewrite.location == "helper.js"
+        && (try? QXCommand.task(rewrite).request()) == nil)
+    _ = try await server.resource(files[1])
+    _ = try await server.execute(.task(files[0]))
+    let script = try await server.execute(.run("$done();"))
+    let engine = Engine(script.json as! Object)!
+    let logText = try await server.engineLog(engine.index)
+    assert(logText == "hello\nworld")
+    _ = try await server.records("list_js_engines")
+    _ = try await server.execute(.stop(engine))
+    _ = try await server.tunnelLog()
+    _ = try await server.records("tailscale_status")
+    _ = try await server.execute(.ping("100.64.0.1"))
+    print(
+      "PASS: policy readback, latency, DNS pagination, action validation, tasks, scripts, base64 logs, resources and peers"
+    )
     let kinds = await server.logKinds()
     assert(kinds == ["tcp", "udp", "dns_reject", "engine"])
     let page2 = try ActivityEntry.parse(

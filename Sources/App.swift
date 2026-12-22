@@ -4,6 +4,14 @@ enum Page: String, Hashable {
   case overview = "流量概览"
   case connections = "活动连接"
   case activity = "网络活动"
+  case capture = "HTTP 抓包"
+  case policies = "策略组"
+  case scripts = "脚本管理"
+  case resources = "资源订阅"
+  case dns = "DNS 工具"
+  case tests = "网络诊断"
+  case logs = "运行日志"
+  case tail = "Tailscale"
   case state = "VPN 状态"
   case rules = "分流规则"
   case settings = "连接设置"
@@ -12,6 +20,14 @@ enum Page: String, Hashable {
     case .overview: "chart.xyaxis.line"
     case .connections: "arrow.left.arrow.right"
     case .activity: "list.bullet.rectangle"
+    case .capture: "doc.text.magnifyingglass"
+    case .policies: "slider.horizontal.3"
+    case .scripts: "chevron.left.forwardslash.chevron.right"
+    case .resources: "square.stack.3d.up"
+    case .dns: "globe"
+    case .tests: "speedometer"
+    case .logs: "terminal"
+    case .tail: "circle.grid.3x3.fill"
     case .state: "waveform.path.ecg"
     case .rules: "arrow.triangle.branch"
     case .settings: "gearshape"
@@ -19,16 +35,28 @@ enum Page: String, Hashable {
   }
 }
 @main struct VQDeck: App {
+  @State private var link = LinkState()
+  @State private var monitor = Monitor()
   var body: some Scene {
-    Window("VQ Deck", id: "dashboard") { Dashboard() }
-      .defaultSize(width: 1070, height: 730)
+    Window("VQ Deck", id: "dashboard") { Dashboard(monitor: monitor, link: link) }
+      .defaultSize(width: 1140, height: 790)
       .commands {
         SidebarCommands()
         FindCommands()
       }
+    MenuBarExtra("VQ Deck", systemImage: "waveform.path.ecg") {
+      QuickPanel(link: link, monitor: monitor)
+    }.menuBarExtraStyle(.window)
   }
 }
 @MainActor @Observable final class LinkState {
+  var shortcut: Shortcut?
+  var source = ""
+  var caption: String {
+    if client == nil { return busy ? "连接中…" : "未连接 MCP" }
+    return tools.contains("select_policy") || tools.contains("run_script")
+      ? "已连接 · 可操作" : "已连接 · 只读"
+  }
   var client: MCP?
   var tools: [String] = []
   var toolLabels: [String] = []
@@ -50,6 +78,9 @@ enum Page: String, Hashable {
       await connect(e, remember: false)
     } catch { notice = error.localizedDescription }
   }
+  func restoreCurrent() async {
+    if let client { await connect(client.endpoint, remember: false) }
+  }
   func forget() {
     do {
       try store.remove()
@@ -58,6 +89,7 @@ enum Page: String, Hashable {
     } catch { notice = error.localizedDescription }
   }
   func disconnect() {
+    shortcut = nil
     client = nil
     tools = []
     toolLabels = []
@@ -86,8 +118,8 @@ enum Page: String, Hashable {
 }
 struct Dashboard: View {
   @State private var page: Page? = .overview
-  @State private var monitor = Monitor()
-  @State private var link = LinkState()
+  let monitor: Monitor
+  @Bindable var link: LinkState
   @State private var store = RuleStore()
   @State private var loading = false
   var body: some View {
@@ -95,21 +127,33 @@ struct Dashboard: View {
     NavigationSplitView {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
-          Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 42, height: 42)
-          Text("VQ Deck").font(.system(size: 20, weight: .bold, design: .rounded))
+          Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
+          Text("VQ Deck").font(.system(size: 18, weight: .bold, design: .rounded))
         }.padding(.leading, 14).padding(.vertical, 8)
         List(selection: $page) {
           Section("监控") {
             row(.overview)
             row(.activity)
             row(.connections)
-            row(.state)
+            row(.capture)
           }
           Section("管理") {
+            row(.policies)
             row(.rules)
+            row(.resources)
+            row(.scripts)
+          }
+          Section("工具") {
+            row(.dns)
+            row(.tests)
+            row(.logs)
+            row(.tail)
+          }
+          Section("系统") {
+            row(.state)
             row(.settings)
           }
-        }.listStyle(.sidebar)
+        }.listStyle(.sidebar).environment(\.defaultMinListRowHeight, 26)
         Button {
           page = .settings
         } label: {
@@ -117,18 +161,18 @@ struct Dashboard: View {
             Circle().fill(link.client == nil ? Color.secondary : .green).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 3) {
               Text("Quantumult X").fontWeight(.medium)
-              Text(link.client == nil ? "未连接 MCP" : "已连接 · 只读").font(.callout).foregroundStyle(
+              Text(link.caption).font(.callout).foregroundStyle(
                 .secondary)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-          }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.plain).padding(12)
+          }.padding(10).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.horizontal, 10).padding(.bottom, 8)
       }.navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 280)
     } detail: {
       Group {
         switch page ?? .overview {
-        case .overview: Overview(net: monitor)
+        case .overview: Overview(net: monitor, navigate: { page = $0 })
         case .rules:
           RuleList(store: store, connected: link.tools.contains("get_configuration")) {
             Task { await readRules() }
@@ -141,28 +185,14 @@ struct Dashboard: View {
             }
           }
         case .settings: Setup(link: link)
-        case .activity:
+        default:
           if let client = link.client {
-            ActivityPage(client: client, tools: link.tools, add: addRule)
-          } else {
-            ContentUnavailableView {
-              Label("连接 Quantumult X", systemImage: "list.bullet.rectangle")
-            } description: {
-              Text("连接 MCP 后，可查看授权的请求日志和 HTTP 抓包。")
-            } actions: {
-              Button("前往连接设置") { page = .settings }.buttonStyle(.borderedProminent)
-            }
-          }
-        case .connections, .state:
-          if let client = link.client {
-            Inspector(
-              client: client, tools: link.tools, connections: page == .connections, add: addRule
-            ).id(page)
+            connected(client).id(ObjectIdentifier(client))
           } else {
             ContentUnavailableView {
               Label("连接 Quantumult X", systemImage: "cable.connector")
             } description: {
-              Text("在本机启用 MCP 服务器后，即可查看" + (page == .connections ? "已授权的网络连接。" : "隧道状态和策略信息。"))
+              Text("在连接设置中连接本机 MCP 服务器。")
             } actions: {
               Button("前往连接设置") { page = .settings }.buttonStyle(.borderedProminent)
             }
@@ -171,7 +201,13 @@ struct Dashboard: View {
       }.navigationTitle((page ?? .overview).rawValue)
         .frame(minWidth: 610, maxWidth: .infinity, minHeight: 510, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-    }.frame(minWidth: 884, minHeight: 570)
+    }.frame(minWidth: 900, minHeight: 600)
+      .environment(link)
+      .onAppear { monitor.windowOpen = true }
+      .onDisappear { monitor.windowOpen = false }
+      .sheet(item: $link.shortcut) { s in
+        if let client = link.client { ShortcutDesk(shortcut: s, client: client, tools: link.tools) }
+      }
       .onChange(of: link.client == nil) { if link.client == nil { store.loadFile() } }
       .disabled(loading)
       .overlay { if loading { ProgressView("正在读取 Quantumult X…").panel() } }
@@ -224,6 +260,31 @@ struct Dashboard: View {
         }
       }
   }
+  @ViewBuilder func connected(_ client: MCP) -> some View {
+    let active = page ?? .overview
+    switch active {
+    case .activity, .capture:
+      ActivityPage(
+        client: client, tools: link.tools, add: addRule,
+        captures: Binding(get: { page == .capture }, set: { page = $0 ? .capture : .activity }))
+    case .state, .connections:
+      Inspector(
+        client: client, tools: link.tools, connections: active == .connections, add: addRule
+      ).id(active)
+    default:
+      Group {
+        switch active {
+        case .policies: PolicyDesk(client: client, tools: link.tools)
+        case .dns: DNSDesk(client: client, tools: link.tools)
+        case .tests: NetworkTest(client: client)
+        case .scripts: Scripts(link: link, client: client)
+        case .logs, .resources: FileDesk(client: client, resources: active == .resources)
+        case .tail: TailDesk(client: client, tools: link.tools)
+        default: EmptyView()
+        }
+      }.id(active).padding(20)
+    }
+  }
   func addRule(_ host: String) {
     Task {
       if link.tools.contains("get_configuration") { await readRules() } else { store.loadFile() }
@@ -245,7 +306,7 @@ struct Dashboard: View {
     }
   }
   func row(_ p: Page) -> some View {
-    Label(p.rawValue, systemImage: p.symbol).padding(.vertical, 4).tag(p)
+    Label(p.rawValue, systemImage: p.symbol).padding(.vertical, 1).tag(p)
   }
 }
 struct Setup: View {
@@ -284,11 +345,38 @@ struct Setup: View {
           HStack {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 4) {
-              Text("已连接 · 只读").font(.headline)
+              Text(link.caption).font(.headline)
               Text(link.endpoint).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("断开连接") { link.disconnect() }
+            Button("断开连接") { link.disconnect() }.disabled(link.busy)
+          }.panel()
+          HStack {
+            Text("MCP 权限").font(.headline)
+            Spacer()
+            Button("刷新权限", systemImage: "arrow.clockwise") { Task { await link.restoreCurrent() } }
+              .disabled(link.busy)
+          }
+          VStack(spacing: 12) {
+            ForEach(
+              [
+                "list_request_logs", "get_http_capture", "get_configuration", "select_policy",
+                "run_script", "clear_dns_cache",
+              ], id: \.self
+            ) { key in
+              let ready = link.tools.contains(key)
+              HStack {
+                Text(
+                  [
+                    "list_request_logs": "网络活动与日志", "get_http_capture": "HTTP 抓包",
+                    "get_configuration": "配置与资源", "select_policy": "策略切换", "run_script": "脚本执行",
+                    "clear_dns_cache": "清空 DNS 缓存",
+                  ][key] ?? key)
+                Spacer()
+                Label(ready ? "已开放" : "未提供", systemImage: ready ? "checkmark.circle.fill" : "lock")
+                  .foregroundStyle(ready ? Color.accentColor : Color.secondary)
+              }
+            }
           }.panel()
           Text("服务器提供的工具 · \(link.tools.count)").font(.headline)
           PageSearch(prompt: "搜索 MCP 工具", query: $query)
@@ -300,7 +388,7 @@ struct Setup: View {
         } else {
           VStack(alignment: .leading, spacing: 16) {
             Text("1.  在 Quantumult X 打开「设置 → 其他设置 → VPN → MCP 服务器」。")
-            Text("2.  开启服务器并保留「仅接受本机连接」，按需允许读取网络活动、配置。")
+            Text("2.  开启服务器并保留「仅接受本机连接」，按需开启网络活动、配置或脚本与操作权限。")
             Text("3.  点击「复制客户端配置」，回到这里粘贴。")
             Divider()
             Button("粘贴客户端配置", systemImage: "doc.on.clipboard") {
@@ -332,7 +420,7 @@ struct Setup: View {
             }
           }.panel().disabled(link.busy)
         }
-      }.padding(24).frame(maxWidth: 780, alignment: .leading)
+      }.padding(20).frame(maxWidth: 780, alignment: .leading)
     }
   }
 }
@@ -352,9 +440,19 @@ func copyValue(_ text: String) {
   NSPasteboard.general.setString(text, forType: .string)
 }
 struct DestinationActions: View {
+  @Environment(LinkState.self) private var link
+  let route: [String]
   let host: String
   let add: (String) -> Void
   var body: some View {
+    if !route.isEmpty && link.tools.contains("list_policies") {
+      Button("查看或切换策略…", systemImage: "switch.2") {
+        link.shortcut = Shortcut(host: host, route: route)
+      }
+    }
+    if link.tools.contains("dns_query"), host.contains("."), Rule(target: host).kind == "host" {
+      Button("查询 DNS…", systemImage: "globe") { link.shortcut = Shortcut(host: host) }
+    }
     Button("添加到 QX 分流规则…", systemImage: "plus.circle") { add(host) }
     Divider()
     Button("复制目标地址", systemImage: "doc.on.doc") { copyValue(host) }
@@ -472,6 +570,7 @@ struct Inspector: View {
                 detail = row
               }
               DestinationActions(
+                route: row.policy.isEmpty ? [] : row.policy.components(separatedBy: " → "),
                 host: row.host,
                 add: {
                   selectedRow = row.id
@@ -497,7 +596,7 @@ struct Inspector: View {
         }
         Spacer(minLength: 0)
       }
-    }.padding(24)
+    }.padding(20)
       .onChange(of: raw) { query = "" }
       .onChange(of: selection) {
         raw = false

@@ -1,14 +1,24 @@
-# VQ Deck 1.3
+# VQ Deck 2.0
 
 适用于 Apple 芯片 Mac（macOS 14+）。基于 SwiftUI、Swift Charts 和 macOS 钥匙串。当前包为本机 ad hoc 签名，未公证。
 
 ## 连接
 
-在 Quantumult X 的「设置 → 其他设置 → VPN → MCP 服务器」开启服务，保留「仅接受本机连接」。在 QX 中按需允许读取网络活动、HTTP 抓包或配置。复制客户端配置，回到 VQ Deck 的「连接设置」粘贴，核对后选择「连接并保存」。
+在 Quantumult X 的「设置 → 其他设置 → VPN → MCP 服务器」开启服务，保留「仅接受本机连接」。在 QX 中按需允许读取网络活动、HTTP 抓包或配置；切换策略、清空 DNS 缓存和运行脚本需要「脚本与操作」。复制客户端配置，回到 VQ Deck 的「连接设置」粘贴，核对后选择「连接并保存」。
 
 只接受本机的 HTTP /mcp 地址。握手成功后将地址和令牌保存为本机钥匙串条目；不写入偏好、规则文件或源码。启动时自动尝试一次；QX 未运行时可以重新连接。「断开连接」保留凭据，「忘记连接」清除钥匙串条目并断开，不吊销 QX 自身的令牌。系统剪贴板可能保留复制内容，请自行清理。重新构建可能触发 macOS 钥匙串权限确认。
 
-## 页面
+## 操作台
+
+- 连接设置显示当前服务实际提供的权限和工具。变更 QX 授权后点「刷新权限」。新版按 1.10.0 (983) 的 MCP 工具实现；没有相应工具时部分功能不可用。
+- 策略组：选择组后查看当前路径与候选节点。选中不执行切换，确认后写入 QX 并回读比对。仅支持静态组和内置 proxy，后者需要输入完整的服务器标签。自动组不能手动切换。切换影响整个组，不是只改变右击的请求；既有连接是否重建取决于 QX。
+- 菜单栏：点波形图标看本机流量、搜索策略并确认切换；关闭窗口后仍可从菜单栏打开或退出。网络活动和活动连接右键可以按实际路径打开策略组，或将域名填入 DNS 页。
+- 延迟：选择单节点或批量测量，按每批最多 10 台发送。网络诊断支持每行输入一个节点标签。显示总耗时和握手耗时，结果不代表带宽，不自动改变路由。
+- DNS 工具：按 A 或 AAAA 查询 QX 的解析结果、查看并筛选缓存。清空需要确认且作用于所有记录。Tailscale 页查看节点状态，可手动 Ping 对端。
+- 脚本管理：运行编辑器内不超过 32768 字节的 JavaScript，或运行配置里已有的任务。运行和停止均需确认。编辑器不自动保存，脚本能联网、写入脚本存储；请只运行可信内容，用 `$done()` 结束。任务手动执行不受原计划启用状态限制。跟随控制台约每 2 秒读取一次，最多 120 次，离开页面停止跟随但不会停止脚本。控制台需要日志权限。
+- 资源订阅：按需读取 QX 缓存的分流、重写、任务和本地重写所引用的脚本。节点订阅仅显示标签，不展示节点配置。运行日志读取当前隧道的日志快照。控制台最多预览 262144 个字符，敏感内容遮盖并不完整。
+
+## 监控与搜索
 
 - ⌘F 聚焦当前页的搜索框。流量概览搜索网卡，网络活动搜索已加载的记录，活动连接搜索连接信息，VPN 状态搜索流量类别、策略和详情，分流规则搜索规则，已连接的设置页搜索工具名。记录和状态页按 ⌘R 刷新。
 - 流量概览每秒读取系统接口计数器，默认汇总 en*，不是 VPN 流量。可选单个 utun 等接口，编号会变化。曲线保留最近 15 分钟，累计值从本次采样开始算，进程退出后不保存。
@@ -18,7 +28,7 @@
 
 ## 直接修改 QX 规则
 
-- 默认用 MCP 的 get_configuration 读取当前 [filter_local]，不含远程规则。MCP 本身只读，不会把脱敏后的完整配置写回。旧版草稿不再使用，不删除旧文件。
+- 默认用 MCP 的 get_configuration 读取当前 [filter_local]，不含远程规则。当前 MCP 没有直接写分流规则的接口，不会把脱敏后的完整配置写回。旧版草稿不再使用，不删除旧文件。
 - 首次按 ⌘O 或在添加规则时选择 **QX 当前关联的本地或 iCloud 配置文件**，不是导出副本或远程订阅。只在本机偏好中记住路径。若 QX 没有关联可写文件，需先在 QX 建立关联。关联的 iCloud 文件可能同步到其他设备。
 - ⌘N 新建规则。保存、切换开关、确认删除都会修改所选文件；先检查策略名与顺序。写入前核对分流段，拒绝覆盖已变化的规则，保留其他配置段。仅滚动保存上一版规则到 ~/Library/Application Support/VQ Deck/Backup/Previous-filter_local.list，不备份整份配置。恢复时只替换 [filter_local] 段的内容，不要用 .list 覆盖 .conf。
 - 已开启 MCP 配置读取时，写入后自动回读核对三次以内。匹配表示 QX 当前配置已包含修改，不保证某条请求必然命中。未同步时确认 QX 的配置关联，必要时在 QX 重新载入。软件不会切换 VPN 或替换订阅。离线时可编辑已关联文件，但不能核对 QX 的状态。
@@ -36,4 +46,4 @@ python3 Tests/test.py
 
 测试使用本机临时 HTTP 服务、虚构数据、系统接口计数器、临时配置及单份备份、独立随机名称的钥匙串测试项（结束后清理），不访问真实 QX 连接或用户令牌。支持单次请求完成的 JSON 及 SSE 响应，不支持无限流。活动连接、策略和流量自动翻页最多追加 20 页。
 
-参考：[MCP HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)、[Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Apple Keychain Services](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain)。本机 Quantumult X 1.10.0 (982) 随附示例配置第 41–44 行描述了 MCP 权限及配置下载方式。
+参考：[MCP HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)、[Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Apple Keychain Services](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain)。本机 Quantumult X 1.10.0 (983) 随附示例配置第 41–44 行描述了 MCP 权限及配置下载方式。

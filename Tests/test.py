@@ -18,6 +18,8 @@ class Server(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == '/output':
+            return self.reply(b'aGVsbG8=\nd29ybGQ=\n','text/plain')
         assert self.path == '/config'
         assert self.headers['Authorization'] == 'Bearer test-key'
         self.reply(b'[general]\nsecret = dummy\n[filter_local]\nfinal, proxy\n[mitm]\nsecret = dummy', 'text/plain')
@@ -39,12 +41,42 @@ class Server(BaseHTTPRequestHandler):
                 {'name':'list_http_capture_sessions'},
                 {'name':'list_http_captures','inputSchema':{'required':[],'properties':{'session':{'type':'string'}}}},
                 {'name':'get_http_capture','inputSchema':{'required':['id'],'properties':{'session':{'type':'string'},'id':{'type':'integer'}}}}]}
+            result['tools'] += [{'name': t} for t in (
+                'select_policy', 'test_latency', 'dns_query', 'clear_dns_cache', 'get_dns_cache',
+                'run_script', 'run_task', 'stop_js_engine', 'list_js_engines', 'get_engine_log',
+                'get_tunnel_log', 'tailscale_status', 'tailscale_ping', 'get_resource')]
+        elif req['params']['name'] == 'select_policy':
+            assert req['params']['arguments'] == {'policy':'Media','target':'Demo'}
+            self.server.choice = 'Demo'
+            result = {'structuredContent':{'selected':'Demo','previous':'Proxy'}}
+        elif req['params']['name'] == 'test_latency':
+            assert req['params']['arguments'] == {'servers':['Demo']}
+            result = {'structuredContent':{'results':[{'server':'Demo','handshake_milliseconds':14,'total_milliseconds':52}]}}
+        elif req['params']['name'] == 'get_dns_cache':
+            args = req['params']['arguments']
+            assert args['family'] == 'ipv4'
+            result = {'structuredContent':{'records':[{'domain':'example.test','ttl':123,'addresses':['192.0.2.1']}]}}
+            if 'cursor' not in args:
+                result['structuredContent']['next_cursor'] = 'second'
+        elif req['params']['name'] == 'dns_query':
+            assert req['params']['arguments'] == {'domain':'example.test','type':'A'}
+            result = {'structuredContent':{'addresses':['192.0.2.1']}}
+        elif req['params']['name'] in ('run_script', 'run_task', 'stop_js_engine', 'clear_dns_cache','tailscale_ping'):
+            args = {'run_script':{'script':'$done();'}, 'run_task':{'path':'test.js'},
+                    'stop_js_engine':{'engine_identifier':'engine-9'}, 'clear_dns_cache':{},
+                    'tailscale_ping':{'address':'100.64.0.1'}}
+            assert req['params']['arguments'] == args[req['params']['name']]
+            result = {'structuredContent':{'engine_index':9,'engine_identifier':'engine-9'}}
+        elif req['params']['name'] in ('get_engine_log','get_tunnel_log','get_resource'):
+            result = {'content':[{'type':'resource_link','uri':f'http://127.0.0.1:{self.server.server_port}/output'}]}
+        elif req['params']['name'] in ('list_js_engines','tailscale_status'):
+            result = {'structuredContent':{'peers':[], 'engines':[{'engine_index':9,'engine_identifier':'engine-9'}]}}
         elif req['params']['name'] == 'get_overview':
             result = {'structuredContent':{'vpn':{'running':True,'mode':'filter','uptime_seconds':600}, 'memory_bytes':1024000}}
         elif req['params']['name'] == 'get_traffic':
             result = {'structuredContent':{'total':1,'traffic':[{'name':'direct','type':'tcp','rx_current_rate':1024,'tx_current_rate':512,'rx_transfer':1536000,'tx_transfer':66000}]}}
         elif req['params']['name'] == 'list_policies':
-            result = {'structuredContent':{'total':1,'policies':[{'name':'Media','route':['Media','Proxy','Test'],'type':'static'}]}}
+            result = {'structuredContent':{'total':1,'policies':[{'name':'Media','route':['Media',getattr(self.server,'choice','Proxy'),'Test'],'type':'static','selectable':['Proxy','Demo']}]}}
         elif req['params']['name'] == 'list_request_logs':
             assert req['params']['arguments']['kind'] in ('tcp','udp')
             if 'cursor' in req['params']['arguments']:

@@ -106,7 +106,7 @@ actor MCP {
       throw Problem("无法识别 MCP 响应，请核对服务器版本。")
     }
     guard let res = reply["result"] as? Object, res["isError"] as? Bool != true else {
-      throw Problem("MCP 调用未成功，请检查读取权限和工具参数。")
+      throw Problem("QX 未接受请求，请检查权限、目标和工具参数。")
     }
     return res
   }
@@ -115,7 +115,7 @@ actor MCP {
       "initialize",
       [
         "protocolVersion": version, "capabilities": Object(),
-        "clientInfo": ["name": "VQ Deck", "version": "1.3"],
+        "clientInfo": ["name": "VQ Deck", "version": "2.0"],
       ])
     guard let proto = r["protocolVersion"] as? String else { throw Problem("服务器未返回 MCP 版本。") }
     version = proto
@@ -196,7 +196,47 @@ actor MCP {
     obj["next_cursor"] = cursor.isEmpty ? nil : cursor
     return pretty(obj)
   }
+  func execute(_ command: QXCommand) async throws -> String {
+    let (name, args) = try command.request()
+    return try await call(name, args)
+  }
+  func engineLog(_ index: Int) async throws -> String {
+    Engine.log(try await call("get_engine_log", ["engine_index": index]))
+  }
+  func resource(_ row: Resource) async throws -> String {
+    try await call("get_resource", ["type": row.type, "location": row.location])
+  }
+  func records(_ name: String, family: String = "ipv4") async throws -> Object {
+    guard
+      let key = [
+        "get_dns_cache": "records", "list_js_engines": "engines", "tailscale_status": "peers",
+      ][name]
+    else { throw Problem("不支持此列表。") }
+    var args: Object = name == "get_dns_cache" ? ["family": family, "limit": 200] : [:]
+    var full = Object()
+    var rows = [Object]()
+    var seen = Set<String>()
+    repeat {
+      try Task.checkCancellation()
+      guard let page = try await call(name, args).json as? Object else {
+        throw Problem("无法识别列表格式。")
+      }
+      if full.isEmpty { full = page }
+      rows += page[key] as? [Object] ?? []
+      guard let cursor = page["next_cursor"] as? String, !cursor.isEmpty else {
+        full["next_cursor"] = nil
+        break
+      }
+      full["next_cursor"] = cursor
+      if !seen.insert(cursor).inserted { break }
+      args["cursor"] = cursor
+    } while seen.count < 20
+    full[key] = rows
+    return full
+  }
+  func tunnelLog() async throws -> String { try await call("get_tunnel_log", [:]) }
   private func call(_ tool: String, _ args: Object) async throws -> String {
+    guard schemas[tool] != nil else { throw Problem("QX 未开放 " + tool + "，请检查 MCP 权限并重新连接。") }
     let r = try await rpc("tools/call", ["name": tool, "arguments": args])
     let blocks = r["content"] as? [Object] ?? []
     let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
@@ -226,8 +266,8 @@ actor MCP {
         return raw
       }
     }
-    if tool == "get_configuration" {
-      if text.contains("[filter_local]") { return text }
+    if ["get_configuration", "get_resource", "get_engine_log", "get_tunnel_log"].contains(tool) {
+      if tool == "get_configuration", text.contains("[filter_local]") { return text }
       let fields = [structured, text.json as? Object].compactMap { $0 } + blocks
       let link = fields.compactMap { ($0["uri"] ?? $0["url"] ?? $0["download_url"]) as? String }
         .first
@@ -237,7 +277,7 @@ actor MCP {
       {
         return String(decoding: try await request(url), as: UTF8.self)
       }
-      throw Problem("未找到可读取的配置，请检查配置读取权限或打开本地文件。")
+      throw Problem("未找到文件链接，请核对 QX 权限。")
     }
     if let structured { return pretty(structured) }
     return text.json.map(pretty) ?? text
