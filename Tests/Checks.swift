@@ -131,6 +131,26 @@ struct Checks {
     assert(VPNReport(#"{"mcp":{"connected":true}}"#).running == nil)
     let group = try Policy.parse(await server.read("list_policies"))[0]
     assert(group.current == "Proxy" && group.choices == ["Proxy", "Demo"])
+    let policies = try Policy.parse(
+      """
+      {"policies":[
+        {"name":"proxy","type":"proxy","route":["proxy","Tokyo"]},
+        {"name":"Auto","type":"available","selectable":[],"candidates":["Osaka","Tokyo","Osaka",""]},
+        {"name":"Media","type":"static","route":["Media","Auto","Osaka"],
+         "selectable":["Auto","DIRECT","reject","Seoul"],"candidates":["Hidden"]},
+        {"name":"Other","type":"static","route":["Other","Paris"]}
+      ]}
+      """)
+    assert(policies[1].choices == ["Osaka", "Tokyo"] && !policies[1].editable)
+    assert(policies[2].choices == ["Auto", "DIRECT", "reject", "Seoul"])
+    assert(policies[2].matchingTags(policies[2].choices, query: "osaka") == ["Auto"])
+    assert(policies[2].matchingTags(policies[2].choices, query: "seoul") == ["Seoul"])
+    assert(
+      policies[0].choices.isEmpty
+        && policies[0].displayTags(in: policies) == ["Tokyo", "Osaka", "Seoul", "Paris"])
+    assert(policies[3].displayTags(in: policies) == ["Paris"])
+    assert(Policy.preferred(in: policies, route: [])?.name == "Media")
+    assert(Policy.preferred(in: policies, route: ["proxy", "Tokyo"])?.name == "proxy")
     let automatic = Policy(name: "Auto", kind: "available", route: [], choices: ["Demo"])
     assert((try? QXCommand.select(automatic, "Demo").request()) == nil)
     assert((try? QXCommand.dns("192.0.2.1", "A").request()) == nil)

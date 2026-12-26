@@ -124,14 +124,17 @@ enum Page: String, Hashable {
 }
 struct Dashboard: View {
   @State private var page: Page? = .overview
-  @State private var columns: NavigationSplitViewVisibility = .detailOnly
+  @AppStorage("sidebarExpanded") private var sidebarExpanded = false
   let monitor: Monitor
   @Bindable var link: LinkState
   @State private var store = RuleStore()
   @State private var loading = false
   var body: some View {
     @Bindable var store = store
-    NavigationSplitView(columnVisibility: $columns) {
+    let columns = Binding<NavigationSplitViewVisibility>(
+      get: { sidebarExpanded ? .all : .detailOnly },
+      set: { sidebarExpanded = $0 != .detailOnly })
+    NavigationSplitView(columnVisibility: columns) {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
           Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
@@ -161,7 +164,7 @@ struct Dashboard: View {
       }.navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 280)
     } detail: {
       HStack(spacing: 0) {
-        if columns == .detailOnly {
+        if !sidebarExpanded {
           DeckRail(page: $page, link: link)
           Divider()
         }

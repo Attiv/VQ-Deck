@@ -18,20 +18,24 @@ struct Policy: Identifiable {
       }
       var route = r["route"] as? [String] ?? []
       if route.first == name { route.removeFirst() }
-      var tags = Set<String>()
-      let choices = (r["selectable"] as? [String] ?? r["candidates"] as? [String] ?? []).filter {
-        !$0.isEmpty && tags.insert($0).inserted
+      var choices = [String]()
+      for key in ["selectable", "candidates"] {
+        var tags = Set<String>()
+        choices = (r[key] as? [String] ?? []).filter {
+          !$0.trimmed.isEmpty && tags.insert($0).inserted
+        }
+        if !choices.isEmpty { break }
       }
       return Self(name: name, kind: r["type"] as? String ?? "", route: route, choices: choices)
     }
   }
   static func servers(_ names: [String], groups: [Policy]) -> [String] {
-    let excluded = Set(
-      groups.map(\.name) + [
-        "direct", "reject", "proxy", "reject-tinygif", "reject-200", "reject-img", "reject-dict",
-        "reject-array",
-      ])
-    return names.filter { !excluded.contains($0) }
+    let policies = Set(groups.map(\.name))
+    let builtins: Set<String> = [
+      "direct", "reject", "proxy", "reject-tinygif", "reject-200", "reject-img", "reject-dict",
+      "reject-array",
+    ]
+    return names.filter { !policies.contains($0) && !builtins.contains($0.lowercased()) }
   }
 }
 
